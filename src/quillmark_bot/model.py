@@ -12,6 +12,7 @@ import time
 import torch
 from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig
 
+from quillmark_bot.attention import GQA_DECODE
 from quillmark_bot.config import MODEL_ID, QUANTIZED_MODEL_DIR
 
 LOAD_ATTEMPTS = 3
@@ -27,6 +28,7 @@ def _quantize(model_id: str):
         ),
         device_map="auto",
         dtype=torch.bfloat16,
+        attn_implementation=GQA_DECODE,
     )
     return model, processor
 
@@ -35,7 +37,9 @@ def _load_saved():
     processor = AutoProcessor.from_pretrained(QUANTIZED_MODEL_DIR)
     # The saved config carries its own quantization settings; passing quantization_config here
     # (even None) would make transformers ignore them
-    model = AutoModelForImageTextToText.from_pretrained(QUANTIZED_MODEL_DIR, device_map="auto", dtype=torch.bfloat16)
+    # GQA_DECODE: 12x faster attention while writing (see attention.py)
+    model = AutoModelForImageTextToText.from_pretrained(QUANTIZED_MODEL_DIR, device_map="auto", dtype=torch.bfloat16,
+                                                        attn_implementation=GQA_DECODE)
     return model, processor
 
 
