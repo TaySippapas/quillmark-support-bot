@@ -13,6 +13,8 @@ SCHEMA_PATH = ROOT / "db" / "schema.sql"
 MODEL_ID = os.getenv("MODEL_ID", "Qwen/Qwen3.5-4B")
 # The model already quantized to 4-bit, saved locally by `python -m quillmark_bot.model`
 QUANTIZED_MODEL_DIR = ROOT / "data" / "models" / "qwen3.5-4b-nf4"
+# Write answers with CUDA graphs (fast_decode.py); set QUILLMARK_FAST_DECODE=0 for plain generate()
+FAST_DECODE = os.getenv("QUILLMARK_FAST_DECODE", "1") != "0"
 
 INDEX_DIR = ROOT / "data" / "index"
 EMBED_MODEL_ID = os.getenv("EMBED_MODEL_ID", "BAAI/bge-base-en-v1.5")
