@@ -1,0 +1,3 @@
+# Leave notebooks out of GitHub's language statistics. They are exploration,
+# and their saved outputs would otherwise outweigh the application code.
+*.ipynb linguist-documentation
