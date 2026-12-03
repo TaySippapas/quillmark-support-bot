@@ -7,10 +7,11 @@ A customer-support chatbot for **Quillmark Bank**, a fictional bank, that runs e
 ## Highlights
 
 - **Three knowledge sources, each used for what it's good at**
-  - **CAG:** the whole handbook and incidents are cached in the prompt, so the first word arrives in about 1 to 2 seconds.
+  - **CAG:** the whole handbook and incidents are cached in the prompt, so only the question has to be read and the first word arrives in about half a second.
   - **RAG:** hybrid search (vectors + BM25 → rerank) finds 5 similar past cases, one per scenario.
   - **SQL:** counts and totals come from Postgres through whitelisted, parameterised, read-only queries.
-- **Router:** rules decide clear questions in about 1 ms. The LLM fills a validated JSON form only when the rules can't tell.
+- **Router:** rules decide clear questions in under 1 ms. The LLM fills a validated JSON form only when the rules can't tell.
+- **Fast local writing:** about 42 tokens/s on a laptop GPU. Each token's model step is replayed as a CUDA graph, and attention skips a 4× copy of the cache that PyTorch's fallback made. A typical answer takes about 4 seconds.
 - **Safeguards:** flags figures the model wasn't given, figures from other customers' cases, and citations of documents it didn't see. Other customers' amounts are masked before the model ever reads them.
 - **Responsive web UI:**
   - a live progress checklist while the model works
@@ -55,13 +56,18 @@ Measured with `eval/run_eval.py` on the real model:
 | Correct route (rules + LLM) | **50 / 50** |
 | Other customers' amounts leaked into answers | **0** |
 
-| Speed (RTX 5050 laptop, 8 GB) | |
-|---|---|
-| Routing by rules / by the LLM | ~1 ms / ~4 to 5 s |
-| Database query | ~50 ms |
-| Past-case search + rerank | ~0.3 to 2 s |
-| First word | ~1 to 2.5 s |
-| Writing | ~2.4 tokens/s (see [Roadmap](#roadmap)) |
+| Speed (RTX 5050 laptop, 8 GB) | Before optimising | Now |
+|---|---|---|
+| Writing | ~16 tokens/s | **~42 tokens/s** |
+| A typical answer (~150 tokens) | ~9 to 10 s | **~4 s** |
+| Routing by the LLM (unclear questions) | ~5 s | **~1.5 s** |
+| First word, after routing and search | ~0.8 s | **~0.5 s** |
+| Routing by rules | under 1 ms | under 1 ms |
+| Database query | ~25 ms | ~25 ms |
+| Past-case search + rerank | ~0.1 to 0.7 s | ~0.1 to 0.5 s |
+| Whole 50-question evaluation | ~7 min | **~2.7 min** |
+
+Measured on the evaluation set, 2026-12-03. How the speed-up works: [docs/architecture.md §16](docs/architecture.md#16-hardware-limits-and-performance).
 
 ## Requirements
 
@@ -132,6 +138,8 @@ cd web && npm test && cd ..                                  # 15 web UI tests
 python eval/run_eval.py                                      # 50-question set on the real model (GPU)
 python eval/run_eval.py --questions eval/questions_fresh.jsonl
 python eval/run_eval.py --rescore eval/results/<run>.jsonl   # re-score saved answers, no GPU
+python eval/benchmark.py --label <name>                      # speed on 5 fixed questions (GPU)
+python eval/profile_tokens.py --label <name>                 # where each token's time goes (GPU)
 ```
 
 Evaluation results are saved to `eval/results/` and appear on the Grafana dashboard. Only one copy of the model fits on an 8 GB GPU, so stop the server before running an evaluation.
@@ -151,6 +159,7 @@ Set in `.env` (see `.env.example`):
 | `MODEL_ID` | `Qwen/Qwen3.5-4B` | Language model |
 | `EMBED_MODEL_ID` / `RERANK_MODEL_ID` | `BAAI/bge-base-en-v1.5` / `BAAI/bge-reranker-base` | Retrieval models |
 | `PORT` | `8000` | Web server port |
+| `QUILLMARK_FAST_DECODE` | `1` | `0` turns off CUDA-graph writing and uses plain `generate()` (slower, for comparison or troubleshooting) |
 
 ## Project layout
 
@@ -164,11 +173,13 @@ Set in `.env` (see `.env.example`):
 │   ├── analytics.py         whitelisted SQL templates
 │   ├── checks.py            answer safeguards and amount masking
 │   ├── generation.py        chunked prompt reading, streaming, stop
+│   ├── fast_decode.py       writing with CUDA graphs: fixed-size cache, one replay per token
+│   ├── attention.py         attention without the 4× cache copy while writing
 │   ├── model.py             4-bit model loading and the one-time quantised copy
 │   ├── monitoring.py        usage, feedback and evaluation logging
 │   └── data/                loading the source data, building the database
 ├── web/                     React + TypeScript UI (Vite)
-├── eval/                    question sets, runner and scoring
+├── eval/                    question sets, runner, scoring, speed benchmark and profiler
 ├── tests/                   unit tests
 ├── db/                      SQL schemas (cases, monitoring)
 ├── monitoring/grafana/      dashboard and data source, provisioned as code
@@ -184,11 +195,12 @@ Set in `.env` (see `.env.example`):
 - **"The paging file is too small" (os error 1455) while loading the model:** Windows ran out of virtual memory, because GPU memory counts against it. Close other large programs, make sure `python -m quillmark_bot.model` has created the 4-bit copy, or enlarge the page file. Loading retries automatically a few times.
 - **Out of GPU memory:** only one model copy fits on 8 GB. Make sure no other server or evaluation is running.
 - **Figures say the database is unavailable:** start Docker and run `docker compose up -d`. The chatbot still answers from the handbook and past cases without it.
+- **Writing is slower than ~40 tokens/s:** check that nothing else keeps the CPU busy (generation slows sharply under CPU load), and that the startup log has no CUDA graph error. `QUILLMARK_FAST_DECODE=0` switches to plain `generate()` if the fast path misbehaves.
 
 ## Roadmap
 
-- **Faster writing:** install the optimised kernels for Qwen3.5's linear attention (`causal_conv1d`, `flash-linear-attention`). Without them transformers uses a much slower fallback.
 - **Decisions in code:** calculate fees such as "the lesser of $35 or 5%", and decide whether an incident applies, in code instead of the prompt. These cause the two remaining evaluation failures.
+- **Even faster writing:** the remaining ~24 ms of GPU work per token is mostly reading the 4-bit weights (bitsandbytes runs at about 40% of memory speed) and the uncompressed output layer. A faster 4-bit format or llama.cpp could add roughly another 1.5×.
 
 ## Data
 
