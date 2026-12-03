@@ -58,8 +58,8 @@ def test_evaluation_run_with_results(db):
                "answers_with_case_only_figures": 0, "answers_with_invalid_citations": 0, "median_seconds_per_item": 5.0}
     rows = [{"id": "a", "category": "policy", "answer_ok": True, "route_ok": True, "answer_problems": [],
              "route_problems": [], "seconds": 4.0},
-            {"id": "b", "category": "policy", "answer_ok": False, "route_ok": True, "answer_problems": ["missing '$20'"],
-             "route_problems": [], "seconds": 6.0}]
+            {"id": "b", "category": "policy", "answer_ok": False, "route_ok": True,
+             "answer_problems": ["missing '$20'"], "route_problems": [], "seconds": 6.0}]
     run_id = monitoring.log_eval_run(summary, rows, "test.jsonl")
     try:
         assert db.execute("SELECT count(*) FROM eval_results WHERE run_id = %s", (run_id,)).fetchone() == (2,)

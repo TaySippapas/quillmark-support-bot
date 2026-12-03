@@ -18,6 +18,30 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[project.optional-dependencies]
+# Test and lint tools: pip install -e ".[dev]"
+dev = [
+    "pytest>=8",
+    "ruff==0.16.4",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["notebooks"]  # exploratory analysis, not shipped code
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import order, bugbear, pyupgrade
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "B905",  # zip() without strict=: the zipped lists are built together
+    "E731",  # a short lambda inside a function reads fine
+]
+
+[tool.ruff.lint.isort]
+# eval/scoring.py is imported via sys.path in eval/ and tests/; keep it with the project's own imports
+known-first-party = ["quillmark_bot", "scoring"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

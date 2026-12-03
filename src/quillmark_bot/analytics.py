@@ -109,7 +109,8 @@ def build_sql(request: DataRequest) -> tuple[str, dict]:
             sql += "\nORDER BY 1"
         else:
             sort = "value" if METRICS[request.metric] else "cases"
-            sql += f"\nORDER BY {'1, ' if request.metric == 'outcome_breakdown' and request.group_by else ''}{sort} DESC"
+            first = "1, " if request.metric == "outcome_breakdown" and request.group_by else ""
+            sql += f"\nORDER BY {first}{sort} DESC"
         sql += f"\nLIMIT {MAX_GROUPS * (4 if request.metric == 'outcome_breakdown' and request.group_by else 1)}"
     return sql, params
 

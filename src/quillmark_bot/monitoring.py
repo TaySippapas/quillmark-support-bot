@@ -73,8 +73,8 @@ def log_interaction(source: str, question: str, answer=None, trace=None, session
     values = sql.SQL(", ").join(map(sql.Placeholder, row))
     try:
         with _connect() as conn:
-            return conn.execute(sql.SQL("INSERT INTO interactions ({}) VALUES ({}) RETURNING id").format(columns, values),
-                                row).fetchone()[0]
+            insert = sql.SQL("INSERT INTO interactions ({}) VALUES ({}) RETURNING id").format(columns, values)
+            return conn.execute(insert, row).fetchone()[0]
     except psycopg.Error as error_:
         log.warning("Could not record the interaction: %s", error_)
         return None
