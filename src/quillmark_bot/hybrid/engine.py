@@ -156,7 +156,8 @@ class HybridChatbot:
         """Flag figures and citations the model wasn't given (see checks.py)."""
         answer.text = checks.normalize_database_tags(answer.text)
         trusted = [self.answerer.knowledge, question, today.isoformat()]
-        trusted += [m["content"] for m in history if m["role"] == "user"]  # not earlier answers: they could carry a slip
+        # Not earlier answers: they could carry a slip
+        trusted += [m["content"] for m in history if m["role"] == "user"]
         if trace.data:
             trusted.append(trace.data.text)
         cases = trace.case_texts or []

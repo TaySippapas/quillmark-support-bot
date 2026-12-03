@@ -1,6 +1,12 @@
 """Answer checks: numbers, citations and database tags. No GPU, no database."""
-from quillmark_bot.checks import (case_only_numbers, invalid_citations, mask_amounts, normalize_database_tags,
-                                  numbers_in, unverified_numbers)
+from quillmark_bot.checks import (
+    case_only_numbers,
+    invalid_citations,
+    mask_amounts,
+    normalize_database_tags,
+    numbers_in,
+    unverified_numbers,
+)
 
 HANDBOOK = "### [POL-ACC-02] Overdraft fee of $29 per item over $50. Refund by 11:59 p.m. on the next business day."
 DATABASE = "Counted: outcomes, where issue = Goodwill request.\n- favorable: 46 cases (35% of 132)"
@@ -56,7 +62,8 @@ def test_citations_must_have_been_provided():
 
 def test_invented_database_tags_become_one_tag():
     text = "35% [database_results], 37 cases [DATABASE-FRAUD-2025], 57 [Database results] and [case records]."
-    assert normalize_database_tags(text) == "35% [case records], 37 cases [case records], 57 [case records] and [case records]."
+    assert normalize_database_tags(text) == ("35% [case records], 37 cases [case records], 57 [case records] "
+                                             "and [case records].")
 
 
 def test_policy_citations_are_left_alone():

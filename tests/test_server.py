@@ -26,8 +26,8 @@ class FakeBot:
                       data_request=DataRequest("count", {"branch": ["Bayside"]}))
         data = DataResult(description="number of cases, where branch = Bayside", sql="SELECT ...",
                           rows=[{"cases": 57}], text="Counted: number of cases.\nResult: 57 cases")
-        retrieval = Retrieval(cases=[Hit("QM-C-000001", 0.91, "[QM-C-000001] opened 2025-01-01 | Spark Card\nCustomer: ...")],
-                              seconds=0.1)
+        hit = Hit("QM-C-000001", 0.91, "[QM-C-000001] opened 2025-01-01 | Spark Card\nCustomer: ...")
+        retrieval = Retrieval(cases=[hit], seconds=0.1)
         on_event("route", route)
         on_event("data", data)
         on_event("cases", retrieval)
@@ -68,7 +68,8 @@ def test_chat_streams_stages_then_words_then_the_answer(client):
         assert response.status_code == 200
         events = events_of(response)
 
-    assert [name for name, _ in events] == ["status", "route", "data", "cases", "writing", "token", "token", "token", "done"]
+    assert [name for name, _ in events] == ["status", "route", "data", "cases", "writing",
+                                            "token", "token", "token", "done"]
     route, data, cases, done = events[1][1], events[2][1], events[3][1], events[-1][1]
     assert route["needs_data"] and route["needs_cases"] and route["decided_by"] == "rules"
     assert data["rows"] == [{"cases": 57}]
