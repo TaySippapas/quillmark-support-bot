@@ -61,8 +61,10 @@ flowchart LR
 
 ```
 src/quillmark_bot/
-├── config.py          paths, model IDs, database URL (from .env)
+├── config.py          paths, model IDs, database URL, fast-decode switch (from .env)
 ├── model.py           loads Qwen3.5-4B in 4-bit; one-time quantise-and-save
+├── attention.py       attention without the 4× cache copy while writing
+├── fast_decode.py     writing with CUDA graphs: fixed-size cache, snapshot, one replay per token
 ├── generation.py      chunked prompt reading, streaming, stop support
 ├── answer.py          the Answer record (text, timings, token counts, flags)
 ├── cag/               cached-knowledge answering (the handbook prefix)
@@ -148,6 +150,7 @@ Postgres runs in Docker (`docker-compose.yml`, port 5434). The vector index is a
 - **One copy, two jobs:** the same loaded model writes the answers and fills the router's decision form for unclear questions.
 - **Pre-quantised copy:** quantising on load first memory-maps the full ~9 GB bf16 checkpoint, which can exhaust Windows' virtual memory. `python -m quillmark_bot.model` quantises once and saves a ~3 GB local copy that loads directly. Loading retries automatically if Windows reports "paging file is too small" (os error 1455).
 - **Chunked prompt reading:** reading a ~7,000-token prompt in one pass needs more than 8 GB of activations, so prompts are read in 1,024-token chunks (`generation.py`).
+- **Fast writing:** answers are written with each token's model step replayed as a CUDA graph (`fast_decode.py`), and attention uses a version without PyTorch's 4× cache copy (`attention.py`). Together they take writing from ~16 to ~42 tokens/s; see [§16](#16-hardware-limits-and-performance).
 
 ---
 
@@ -164,10 +167,11 @@ The cached prefix (`cag/knowledge.py` + the rules in `hybrid/engine.py`) holds:
 
 That's about 6,400 tokens, read **once** when the server starts. For each question:
 
-- The cached state is **deep-copied**, and only the new part (history, fetched cases or figures, the question) is read, typically 500 to 1,000 tokens.
-- A copy is needed because Qwen3.5 mixes full-attention layers (a KV cache that could be trimmed back) with **linear-attention layers** (a running state that can't be rolled back). Reusing the cache in place would leak one question into the next.
+- The cached state is **restored from a snapshot** taken at startup, and only the new part (history, fetched cases or figures, the question) is read, typically 500 to 1,500 tokens.
+- A fresh start is needed because Qwen3.5 mixes full-attention layers (a KV cache that could be trimmed back) with **linear-attention layers** (a running state that can't be rolled back). Carrying the cache over would leak one question into the next.
+- The snapshot is copied back **in place** into one fixed-size cache, because the CUDA graph that writes the answer replays fixed memory addresses ([§9](#9-writing-the-answer)). With plain `generate()` (`QUILLMARK_FAST_DECODE=0`), the cached state is deep-copied per question instead.
 
-Effect: the first word arrives in about 1 to 2.5 seconds instead of re-reading 7,000 tokens every time.
+Effect: the first word arrives about half a second after routing and search (median 0.49 s on the evaluation set) instead of re-reading 7,000 tokens every time.
 
 ---
 
@@ -175,7 +179,7 @@ Effect: the first word arrives in about 1 to 2.5 seconds instead of re-reading 7
 
 The router (`router/`) decides per question whether to fetch **past cases**, **database figures**, both or neither. The handbook is always in the prompt, so the router never has to choose it.
 
-### Rules first (about 1 ms)
+### Rules first (under 1 ms)
 
 `router/rules.py` uses plain pattern matching with a vocabulary built from the data (`router/vocab.py`): the official branch, product and issue names plus curated everyday aliases ("charged twice" means *Duplicate charge*). It also reads dates ("last year", "in March", "2025").
 
@@ -187,7 +191,7 @@ The rules decide in this order:
 4. **A short follow-up** to a data answer ("and in Riverton?"): ask the LLM, passing the previous query so it can be adjusted.
 5. **Default:** the handbook plus similar past cases.
 
-### The LLM only when unclear (about 4 to 5 seconds)
+### The LLM only when unclear (about 1.5 seconds)
 
 `router/llm.py` gives the model a small **JSON form** to fill: needs data? which metric, filters, dates, grouping? needs cases? Its instructions, allowed values and examples never change, so that prompt is **cached once**, like the handbook.
 
@@ -250,7 +254,15 @@ For a follow-up question, the previous question is searched together with the ne
 Customer question: ...
 ```
 
-It adds the last 3 exchanges of history and today's date (incidents only apply within their dates), then generates up to 512 tokens. Streaming goes through a `TextStreamer` subclass that records when the first token arrives and forwards text to a callback. A `StoppingCriteria` checks a stop flag after every token, which is how the UI's Stop button ends generation.
+It adds the last 3 exchanges of history and today's date (incidents only apply within their dates), then generates up to 512 tokens, greedily (always the most likely next token).
+
+Generation runs in `fast_decode.py`'s `GraphDecoder`:
+
+1. Restore the knowledge snapshot into the fixed-size cache ([§5](#5-cag-the-cached-handbook)) and read the new part of the prompt.
+2. Per token, **replay a CUDA graph** recorded at startup. One replay runs the whole model step on the GPU, picks the most likely next token, writes it back as the next input and advances the position.
+3. Between replays, read the token to stream it, stop at the end-of-answer token, and check the stop flag, which is how the UI's Stop button ends generation.
+
+Streaming goes through a `TextStreamer` subclass that records when the first token arrives and forwards text to a callback. The router's form is written the same way, with its own decoder and cache. A prompt too long for the fixed cache (more than ~3,000 tokens past the knowledge) falls back to plain `generate()` with a `StoppingCriteria` for Stop.
 
 The model is asked to cite every fact: `[POL-DSP-01]`, `[INC-2026-03]`, `[QM-C-000123]`, or `[case records]` for database figures.
 
@@ -348,6 +360,8 @@ Logging is best effort: if Postgres is down, the chatbot keeps answering.
 
 Each item lists facts the answer **must** contain, facts it must **not** contain, and the expected **route**. Safeguard flags are counted separately. `--rescore` re-checks saved answers without the GPU. Results go to `eval/results/` and to the monitoring tables.
 
+Speed is measured separately: `eval/benchmark.py` times 5 fixed questions (greedy, so the answers can be compared word for word between versions), and `eval/profile_tokens.py` splits one token's time into CPU overhead and GPU time per model part ([§16](#16-hardware-limits-and-performance)).
+
 `tests/` holds 98 fast unit tests (no GPU): router rules and a route check over the evaluation questions, SQL building, safeguards, scoring, monitoring and the server's event stream (with a fake bot).
 
 ---
@@ -377,26 +391,75 @@ Each item lists facts the answer **must** contain, facts it must **not** contain
 Target machine: Windows 11 laptop, RTX 5050 with 8 GB of GPU memory, 16 GB of RAM.
 
 - **Only one model copy fits.** On Windows, GPU memory also counts against the virtual-memory commit limit. The server and an evaluation run can't both hold the model.
-- **GPU memory** sits at about 7.4 of 8.1 GB while serving.
+- **GPU memory:** PyTorch peaks at about 5.8 GB while serving (model, two fixed-size caches and their CUDA graphs); with the display and other programs the card sits at about 7.2 of 8.5 GB.
+- **CPU load matters:** even with CUDA graphs the CPU streams each token, and a busy CPU (for example a container stuck restarting) slows everything down.
 
-Measured on 2026-11-05:
+Measured on the 50-question evaluation set, 2026-12-03, before and after the optimisations below:
 
-| Stage | Time |
-|---|---|
-| Rule routing | about 1 ms |
-| LLM routing (unclear questions) | about 4 to 5 s |
-| SQL query | about 50 ms |
-| Case retrieval + rerank | about 0.4 to 2 s |
-| First word | about 1 to 2.5 s |
-| Writing | about 2.4 tokens/s |
+| Stage | Before | After |
+|---|---|---|
+| Writing | ~16 tokens/s | **~42 tokens/s** |
+| A typical answer (~150 tokens) | ~9 to 10 s | **~4 s** |
+| LLM routing (unclear questions) | ~5 s | **~1.5 s** |
+| First word, after routing and search | ~0.8 s (90% within 1.1 s) | **~0.5 s (90% within 0.8 s)** |
+| Rule routing | under 1 ms | under 1 ms |
+| SQL query | ~25 ms | ~25 ms |
+| Case retrieval + rerank | ~0.1 to 0.7 s | ~0.1 to 0.5 s |
+| Whole evaluation (50 questions) | ~7 min | **~2.7 min** |
 
-Writing is the bottleneck. The server log shows the optimised kernels for Qwen3.5's linear attention (`causal_conv1d`, `flash-linear-attention`) aren't installed, so transformers falls back to a slower PyTorch implementation. This is the first target for optimisation.
+Answer quality was unchanged: 48/50 answers and 50/50 routes, with the same two known failures ([§17](#17-known-limitations)).
+
+### Where a token's time went
+
+`eval/profile_tokens.py` measures it. `torch.profiler` can't trace this GPU on Windows, so the tool records one token's step as a CUDA graph, with timing events inside, and replays it: a replay has no Python and no job-by-job launching, so it shows the GPU's own work.
+
+Before the optimisations, one token took ~55 ms, and **two problems of about the same size** stood behind it:
+
+```
+CPU: Python through 32 layers, starting thousands of small GPU jobs one by one   ~50 ms
+GPU: the actual work                                                              ~45 ms
+     of which attention in the 8 full-attention layers                            ~21 ms
+```
+
+Fixing only one wouldn't have helped: the other would still set the pace.
+
+**1. Attention copied the cache 4×** (`attention.py`). The model has 16 query heads sharing 4 key/value heads. On this Windows PyTorch build none of SDPA's fast kernels accept that while writing: there's no flash attention in the build, cuDNN needs a head size of at most 128 (this model's is 256), and the memory-efficient kernel wants equal head counts. So PyTorch fell back to its math path, which copied the whole ~6,400-token key/value cache 4 times, in each of 8 layers, for every token. While writing there is only one new token, so the 4 query heads that share a key/value head are treated as 4 queries against that one head: the same arithmetic, no copies, and two plain matrix multiplies. **2.46 → 0.20 ms per layer**, equal within bf16 rounding. Prompt reading still uses standard SDPA.
+
+**2. The CPU gave the GPU its jobs one at a time** (`fast_decode.py`). A **CUDA graph** records one token's whole GPU job list once at startup; each token then costs a single replay call. A graph replays fixed memory addresses, so:
+
+- the cache is a fixed-size `StaticCache` updated in place, not a growing one;
+- the recorded step reads the current token, picks the most likely next one, writes it back into the same buffer and advances the position, so each replay simply continues the answer;
+- the knowledge prefix is read once and saved as a snapshot, which each question copies back in place.
+
+Replaying the graph produces word-for-word the same text as running the same steps without it. Compared with the old growing cache, some answers change wording after a sentence or two: the fixed-size cache rounds very slightly differently, and near-ties between two words can go the other way.
+
+GPU time per token, before → after:
+
+| Part | Before | After |
+|---|---|---|
+| Full-attention layers (8) | 24.0 ms | **4.7 ms** |
+| ↳ attention calculation | 21.0 ms | **1.8 ms** |
+| MLPs (32) | 8.7 ms | 9.0 ms |
+| Linear-attention layers (24) | 6.1 ms | 5.3 ms |
+| Output layer | 4.4 ms | 4.4 ms |
+| **GPU total** | **44.6 ms** | **25.0 ms** |
+| CPU cost per token | ~50 ms | one replay call |
+
+### What's left
+
+The remaining ~24 ms is mostly reading weights. The GPU copies memory at ~302 GB/s, and against that:
+
+- The **4-bit layers** (bitsandbytes) run at about 40% of memory speed: ~9 ms in the MLPs.
+- The **output layer** (248,000-word vocabulary, not quantised, ~1.3 GB) takes 4.4 ms, which is already the memory-speed limit. Only making it smaller would help.
+
+A faster 4-bit format (AWQ/GPTQ kernels) or running the model in llama.cpp could add roughly another 1.5×, at the cost of a much larger change. Installing `causal_conv1d` (not available prebuilt for Windows) would speed up only the linear-attention layers' short convolution.
 
 ---
 
 ## 17. Known limitations
 
-- **Writing speed** (above).
 - **Two failing evaluation items** (48/50): the loan late fee "the lesser of $35 or 5%" is sometimes applied backwards, and one answer mentions an incident that doesn't apply. Both are decisions the model makes in the prompt today. Planned fix: calculate fees and decide incident applicability in code.
 - **Single user at a time:** one GPU means answers are queued.
+- **Fixed-size cache:** the fast path holds the knowledge plus about 3,000 more tokens plus the answer. A longer prompt (none of the logged ones came close) falls back to plain `generate()`, which reads the whole prompt and writes at ~16 tokens/s.
+- **Wording can shift between versions:** greedy writing picks the single most likely word, so tiny numeric changes (a different kernel or cache layout) can flip a near-tie and change the wording from that point on. The evaluation, not word-for-word comparison, is the measure of quality.
 - **Synthetic data:** the bank, customers, cases and incidents are fictional.
