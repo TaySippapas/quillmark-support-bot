@@ -1,5 +1,6 @@
 """Generation steps shared by the CAG and RAG bots: chat rendering, chunked prompt reading, streaming."""
 import time
+from typing import cast
 
 import torch
 from transformers import StoppingCriteria, StoppingCriteriaList, TextStreamer
@@ -35,7 +36,8 @@ class _StopWhen(StoppingCriteria):
         self.should_stop = should_stop
 
     def __call__(self, input_ids, scores, **kwargs) -> torch.BoolTensor:
-        return torch.full((input_ids.shape[0],), bool(self.should_stop()), dtype=torch.bool, device=input_ids.device)
+        stop = torch.full((input_ids.shape[0],), bool(self.should_stop()), dtype=torch.bool, device=input_ids.device)
+        return cast(torch.BoolTensor, stop)
 
 
 def render_chat(tokenizer, messages: list[dict], enable_thinking: bool = False) -> str:

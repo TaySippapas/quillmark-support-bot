@@ -25,9 +25,9 @@ class CAGChatbot:
         self.knowledge = knowledge
         self.enable_thinking = enable_thinking
         self.max_new_tokens = max_new_tokens
-        self.prefix_ids = None
+        self.prefix_ids: torch.Tensor | None = None  # set by build_cache()
         self.prefix_cache = None
-        self.cache_build_seconds = None
+        self.cache_build_seconds: float | None = None
 
     def _render(self, messages: list[dict]) -> str:
         return render_chat(self.tokenizer, messages, self.enable_thinking)
@@ -53,6 +53,8 @@ class CAGChatbot:
 
     @property
     def cached_tokens(self) -> int:
+        if self.prefix_ids is None:
+            raise RuntimeError("No cached knowledge yet: call build_cache() first")
         return self.prefix_ids.shape[1]
 
     @torch.inference_mode()
@@ -78,7 +80,7 @@ class CAGChatbot:
         start = time.perf_counter()
         if use_cache:
             cached = self.cached_tokens
-            if not torch.equal(input_ids[:, :cached], self.prefix_ids):
+            if self.prefix_ids is None or not torch.equal(input_ids[:, :cached], self.prefix_ids):
                 raise RuntimeError("Prompt no longer starts with the cached knowledge; rebuild the cache")
             cache = copy.deepcopy(self.prefix_cache)
             # The new part can be long too (the hybrid bot adds past cases and database results), so it is

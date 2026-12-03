@@ -13,6 +13,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 import torch
@@ -83,11 +84,11 @@ class Retriever:
         vector_ids = [ids[i] for i in similarity.argsort()[::-1][:n]]
         scores = self.bm25[name].get_scores(tokenize(query))
         keyword_ids = [ids[i] for i in scores.argsort()[::-1][:n] if scores[i] > 0]
-        fused = {}
+        fused: dict[str, float] = {}
         for ranking in (vector_ids, keyword_ids):
             for rank, doc_id in enumerate(ranking):
                 fused[doc_id] = fused.get(doc_id, 0.0) + 1 / (RRF_K + rank)
-        return sorted(fused, key=fused.get, reverse=True)[:n]
+        return sorted(fused, key=lambda doc_id: fused[doc_id], reverse=True)[:n]
 
     def _knowledge(self, query: str, query_embedding: np.ndarray, n: int) -> list[tuple[str, float]]:
         """IDs named in the question first, then the rest by cosine similarity."""
@@ -103,7 +104,7 @@ class Retriever:
 
     def search(self, query: str, n_knowledge: int = 4, n_cases: int = 5, candidates: int = 100) -> Retrieval:
         start = time.perf_counter()
-        query_embedding = self.embedder.encode(QUERY_INSTRUCTION + query, normalize_embeddings=True)
+        query_embedding = cast(np.ndarray, self.embedder.encode(QUERY_INSTRUCTION + query, normalize_embeddings=True))
 
         knowledge = self._knowledge(query, query_embedding, n_knowledge)
         cases = self._rerank("cases", query, self._candidates("cases", query, query_embedding, candidates))

@@ -125,13 +125,18 @@ Open **http://localhost:8000**. The model loads in the background when the serve
 ## Evaluate and test
 
 ```bash
+pip install -e ".[dev]"                                      # pytest, ruff and mypy
 python -m pytest                                             # 98 unit tests, no GPU needed
+ruff check . && mypy                                         # lint and type-check
+cd web && npm test && cd ..                                  # 15 web UI tests
 python eval/run_eval.py                                      # 50-question set on the real model (GPU)
 python eval/run_eval.py --questions eval/questions_fresh.jsonl
 python eval/run_eval.py --rescore eval/results/<run>.jsonl   # re-score saved answers, no GPU
 ```
 
 Evaluation results are saved to `eval/results/` and appear on the Grafana dashboard. Only one copy of the model fits on an 8 GB GPU, so stop the server before running an evaluation.
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of the above except the GPU evaluation on every push. In its place, CI re-scores the answers saved from one real run, `eval/baseline/answers.jsonl`, with `--rescore ... --check`, and fails if the scorer now judges any of them differently. When a scorer change is intended, re-run without `--check` to update the file, then commit it.
 
 ## Configuration
 

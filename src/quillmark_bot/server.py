@@ -15,7 +15,7 @@ import os
 import threading
 from datetime import date
 from functools import cache
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -29,12 +29,15 @@ from quillmark_bot.analytics import DataRequest
 from quillmark_bot.config import MODEL_ID, ROOT
 from quillmark_bot.rag.documents import case_documents, knowledge_documents
 
+if TYPE_CHECKING:  # imported for real in load_bot(), so the server starts answering /api/health at once
+    from quillmark_bot.hybrid.engine import HybridChatbot
+
 WEB_DIST = ROOT / "web" / "dist"
 
 
 class State:
     """The one chatbot this server runs. One GPU: answers take turns through `lock`."""
-    bot = None
+    bot: "HybridChatbot | None" = None
     status: Literal["loading", "ready", "error"] = "loading"
     message = "Loading the model onto the GPU..."
     logging_on = False
@@ -141,7 +144,8 @@ def health() -> dict:
 
 @app.post("/api/chat")
 async def chat(body: ChatRequest):
-    if state.bot is None:
+    bot = state.bot
+    if bot is None:
         raise HTTPException(503, state.message)
     loop = asyncio.get_running_loop()
     events: asyncio.Queue = asyncio.Queue()
@@ -157,12 +161,12 @@ async def chat(body: ChatRequest):
         try:
             put("status", {"stage": "routing"})
             previous = DataRequest(**body.previous_request) if body.previous_request else None
-            answer = state.bot.ask(
+            answer = bot.ask(
                 body.question, [t.model_dump() for t in body.history], today=body.today, previous_request=previous,
                 on_text=lambda text: put("token", {"text": text}),
                 on_event=lambda name, value: put(name, event_payload(name, value)),
                 should_stop=stop.is_set)
-            trace = state.bot.last_trace
+            trace = bot.last_trace
             record = answer_record(answer, trace)
             if state.logging_on and not answer.stopped:  # a stopped answer is incomplete: not a measurement
                 record["interaction_id"] = monitoring.log_interaction("app", body.question, answer, trace,

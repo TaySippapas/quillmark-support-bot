@@ -83,7 +83,8 @@ def build_sql(request: DataRequest) -> tuple[str, dict]:
     if METRICS[request.metric]:
         select.append(f"round({METRICS[request.metric]}, 2) AS value")
 
-    where, params = [], {}
+    where: list[str] = []
+    params: dict[str, object] = {}
     for name, values in request.filters.items():
         if name == "policy_id":
             where.append("EXISTS (SELECT 1 FROM case_policies cp WHERE cp.case_id = cases.case_id "

@@ -142,7 +142,7 @@ def parse_decision(text: str, vocab: Vocab) -> Route:
             notes += [f"dropped {name}={v!r}" for v in values if v not in valid]
             if valid:
                 filters[name] = valid
-        metric = spec.get("metric") if spec.get("metric") in METRICS else "count"
+        metric = spec["metric"] if spec.get("metric") in METRICS else "count"
         group_by = spec.get("group_by") if spec.get("group_by") in GROUP_COLUMNS else None
         dates = [d if isinstance(d, str) and ISO_DATE.match(d) else None
                  for d in (spec.get("date_from"), spec.get("date_to"))]

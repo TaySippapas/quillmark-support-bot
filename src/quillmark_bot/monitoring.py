@@ -8,6 +8,7 @@ Usage: python -m quillmark_bot.monitoring   (create the tables and the Grafana l
 import logging
 import os
 import subprocess
+from typing import Any
 
 import psycopg
 from psycopg import sql
@@ -49,7 +50,8 @@ def ensure_schema() -> bool:
 def log_interaction(source: str, question: str, answer=None, trace=None, session_id: str | None = None,
                     error: str | None = None) -> int | None:
     """Store one question with its answer (an Answer) and how it was made (a hybrid Trace). Returns its id."""
-    row = {"source": source, "session_id": session_id, "model": MODEL_ID, "question": question, "error": error,
+    row: dict[str, Any] = {
+           "source": source, "session_id": session_id, "model": MODEL_ID, "question": question, "error": error,
            "answer": None, "decided_by": None, "route_reason": None, "used_database": None, "used_cases": None,
            "data_query": None, "data_error": None, "seconds_route": None, "seconds_data": None,
            "seconds_retrieval": None, "seconds_first_token": None, "seconds_answer": None,
@@ -74,7 +76,9 @@ def log_interaction(source: str, question: str, answer=None, trace=None, session
     try:
         with _connect() as conn:
             insert = sql.SQL("INSERT INTO interactions ({}) VALUES ({}) RETURNING id").format(columns, values)
-            return conn.execute(insert, row).fetchone()[0]
+            inserted = conn.execute(insert, row).fetchone()
+            assert inserted is not None  # RETURNING always gives the new row
+            return inserted[0]
     except psycopg.Error as error_:
         log.warning("Could not record the interaction: %s", error_)
         return None
@@ -108,14 +112,16 @@ def log_eval_run(summary: dict, rows: list[dict], question_file: str) -> int | N
     """Store an evaluation run (eval/run_eval.py) and its per-question results. Returns the run id."""
     try:
         with _connect() as conn, conn.transaction():
-            run_id = conn.execute(
+            inserted = conn.execute(
                 "INSERT INTO eval_runs (git_commit, question_file, questions, answers_correct, routes_correct, "
                 "answers_with_unverified_figures, answers_with_case_only_figures, answers_with_invalid_citations, "
                 "median_seconds) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 (git_commit(), question_file, summary["questions"], summary["answers_correct"],
                  summary["routes_correct"], summary["answers_with_unverified_figures"],
                  summary["answers_with_case_only_figures"], summary["answers_with_invalid_citations"],
-                 summary["median_seconds_per_item"])).fetchone()[0]
+                 summary["median_seconds_per_item"])).fetchone()
+            assert inserted is not None  # RETURNING always gives the new row
+            run_id = inserted[0]
             with conn.cursor() as cur:
                 cur.executemany(
                     "INSERT INTO eval_results (run_id, item_id, category, answer_ok, route_ok, problems, seconds) "

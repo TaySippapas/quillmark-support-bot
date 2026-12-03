@@ -23,7 +23,21 @@ dependencies = [
 dev = [
     "pytest>=8",
     "ruff==0.16.4",
+    "mypy>=1.13",
 ]
+
+[tool.mypy]
+# Type-check the chatbot and the evaluation scripts: python -m mypy
+files = ["src", "eval"]
+mypy_path = ["src", "eval"]
+python_version = "3.11"
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# Libraries that ship without type information
+module = ["rank_bm25"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 120
