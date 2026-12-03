@@ -9,7 +9,9 @@ Needs the GPU, the RAG index and Postgres (docker compose up -d).
 Usage:
     python eval/run_eval.py [--questions FILE] [--only ID ...] [--category NAME ...]
     python eval/run_eval.py --rescore eval/results/<timestamp>.jsonl   # re-check saved answers, no GPU
+    python eval/run_eval.py --rescore eval/baseline/answers.jsonl --check   # CI: fail if a verdict changed
 Results: eval/results/<timestamp>.jsonl and <timestamp>.summary.json (gitignored).
+eval/baseline/ holds one committed run, so CI can re-score real answers and catch a broken scorer.
 """
 import argparse
 import json
@@ -44,9 +46,11 @@ def item_problems(item: dict, text: str, cited: list[str], case_only: list[str])
 def run_item(bot: HybridChatbot, item: dict, session_id: str | None = None) -> dict:
     """`session_id`: when given, each turn is also recorded for the dashboard (source "eval")."""
     today = date.fromisoformat(item["today"]) if "today" in item else DEFAULT_TODAY
-    history, previous, route_issues, seconds = [], None, [], 0.0
+    history: list[dict] = []
+    previous, route_issues, seconds = None, [], 0.0
     for turn in item["turns"]:
         answer = bot.ask(turn["question"], history, today=today, previous_request=previous)
+        assert bot.last_trace is not None  # set by every ask()
         route = bot.last_trace.route
         if session_id:
             monitoring.log_interaction("eval", turn["question"], answer, bot.last_trace, session_id)
@@ -87,20 +91,36 @@ def summarize(rows: list[dict], stamp: str, minutes: float | None) -> dict:
     }
 
 
-def rescore(path: Path, items: dict) -> None:
-    """Re-apply the current answer checks to saved answers; routes and flags are kept as they ran."""
+def rescore(path: Path, items: dict, check: bool = False) -> int:
+    """Re-apply the current answer checks to saved answers; routes and flags are kept as they ran.
+
+    `check`: write nothing; return 1 if any answer's problems differ from the saved ones (a changed scorer).
+    """
     rows = [json.loads(line) for line in path.open(encoding="utf-8")]
+    changed = []
     for row in rows:
-        row["answer_problems"] = item_problems(items[row["id"]], row["answer"], row["cited"], row["case_only_numbers"])
-        row["answer_ok"] = not row["answer_problems"]
-        if row["answer_problems"]:
-            print(f"FAIL  {row['id']:<24} {'; '.join(row['answer_problems'])}")
+        problems = item_problems(items[row["id"]], row["answer"], row["cited"], row["case_only_numbers"])
+        if problems != row["answer_problems"]:
+            changed.append(f"{row['id']}: saved {row['answer_problems']}, now {problems}")
+        row["answer_problems"] = problems
+        row["answer_ok"] = not problems
+        if problems and not check:
+            print(f"FAIL  {row['id']:<24} {'; '.join(problems)}")
+    if check:
+        if changed:
+            print(f"The scorer now judges {len(changed)} saved answer(s) differently. If the change is intended, "
+                  f"run without --check to update {path.name} and commit it.")
+            print("\n".join(changed))
+            return 1
+        print(f"Scorer unchanged: all {len(rows)} saved answers get the same verdicts.")
+        return 0
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     summary_path = path.with_name(path.stem + ".summary.json")
     old = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
     summary = summarize(rows, old.get("when", path.stem), old.get("total_minutes"))
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print("\n" + json.dumps(summary, indent=2))
+    return 0
 
 
 def main() -> None:
@@ -108,14 +128,16 @@ def main() -> None:
     parser.add_argument("--only", nargs="*", help="item IDs to run")
     parser.add_argument("--category", nargs="*", help="categories to run")
     parser.add_argument("--rescore", type=Path, help="re-check a saved results file with the current checks")
+    parser.add_argument("--check", action="store_true",
+                        help="with --rescore: change nothing, exit 1 if any verdict differs from the saved one")
     parser.add_argument("--questions", type=Path, default=EVAL_DIR / "questions.jsonl",
                         help="question file (default: eval/questions.jsonl)")
     args = parser.parse_args()
 
     items = [json.loads(line) for line in args.questions.open(encoding="utf-8")]
     if args.rescore:
-        rescore(args.rescore, {i["id"]: i for i in items})  # pass --questions for a fresh-set results file
-        return
+        # Pass --questions for a fresh-set results file
+        sys.exit(rescore(args.rescore, {i["id"]: i for i in items}, args.check))
     items = [i for i in items if (not args.only or i["id"] in args.only)
              and (not args.category or i["category"] in args.category)]
 

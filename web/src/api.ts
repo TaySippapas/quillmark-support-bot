@@ -56,7 +56,8 @@ export async function streamChat(body: ChatBody, handlers: ChatHandlers, signal:
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += value.replace(/\r\n/g, "\n");
+    // Normalize after joining: a chunk can end between the \r and the \n of a line ending
+    buffer = (buffer + value).replace(/\r\n/g, "\n");
     let end: number;
     while ((end = buffer.indexOf("\n\n")) >= 0) {
       dispatch(buffer.slice(0, end), handlers);

@@ -43,11 +43,18 @@ jobs:
       - name: Ruff
         run: ruff check --output-format github .
 
+      - name: Mypy
+        run: mypy
+
       - name: Load the case database
         run: python -m quillmark_bot.data.build_db
 
       - name: Pytest
         run: pytest -ra
+
+      - name: Re-score the saved evaluation answers
+        # Real answers from a GPU run (eval/baseline/); fails if the scorer now judges any of them differently
+        run: python eval/run_eval.py --rescore eval/baseline/answers.jsonl --check
 
   web:
     runs-on: ubuntu-latest
@@ -64,6 +71,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - run: npm ci
+
+      - name: Tests
+        run: npm test
 
       - name: Type-check and build
         run: npm run build

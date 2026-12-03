@@ -50,7 +50,8 @@ def main() -> None:
 
         for table in ("policies", "incidents", "cases", "case_policies"):
             cur.execute(f"SELECT count(*) FROM {table}")
-            print(f"{table:<14} {cur.fetchone()[0]:>6,} rows")
+            (count,) = cur.fetchone() or (0,)
+            print(f"{table:<14} {count:>6,} rows")
 
     # The monitoring tables live alongside (and survive this rebuild); make sure they and Grafana's login exist
     monitoring.ensure_schema()

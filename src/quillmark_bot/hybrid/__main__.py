@@ -59,6 +59,7 @@ def main() -> None:
         nonlocal last_request
         result = bot.ask(question, history, on_text=lambda t: print(t, end="", flush=True),
                          previous_request=last_request)
+        assert bot.last_trace is not None  # set by every ask()
         last_request = bot.last_trace.route.data_request
         if logging_on:
             monitoring.log_interaction("cli", question, result, bot.last_trace, session_id)

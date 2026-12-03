@@ -1,0 +1,49 @@
+{
+  "when": "20261203-100348-questions",
+  "questions": 50,
+  "answers_correct": 47,
+  "routes_correct": 50,
+  "answers_with_unverified_figures": 1,
+  "answers_with_case_only_figures": 0,
+  "answers_with_invalid_citations": 0,
+  "by_category": {
+    "policy": {
+      "answers": "16/17",
+      "routes": "17/17"
+    },
+    "incident": {
+      "answers": "5/5",
+      "routes": "5/5"
+    },
+    "incident_negative": {
+      "answers": "2/4",
+      "routes": "4/4"
+    },
+    "data_rules": {
+      "answers": "10/10",
+      "routes": "10/10"
+    },
+    "data_llm": {
+      "answers": "5/5",
+      "routes": "5/5"
+    },
+    "follow_up": {
+      "answers": "3/3",
+      "routes": "3/3"
+    },
+    "case_lookup": {
+      "answers": "1/1",
+      "routes": "1/1"
+    },
+    "not_covered": {
+      "answers": "3/3",
+      "routes": "3/3"
+    },
+    "off_topic": {
+      "answers": "2/2",
+      "routes": "2/2"
+    }
+  },
+  "median_seconds_per_item": 13.9,
+  "total_minutes": 16.7
+}
